@@ -247,12 +247,14 @@ Security is critical to Nexus:
 
 ---
 
-## 🎯 Issue Assignment Policy
+## 🎯 SWoC 2027 Issue Assignment Policy
 
-- **One Issue at a Time:** Each contributor can have only **one issue assigned to them at a time**.
-- Contributors must complete their currently assigned issue and get it reviewed or closed before requesting assignment of another issue.
-- This ensures fair distribution of work and gives everyone an opportunity to contribute.
-- Do not work on multiple assigned issues simultaneously without prior approval from a maintainer.
+- Claim an eligible issue by commenting exactly `/claim`, then wait for the bot's assignment confirmation before starting work.
+- Each contributor may have at most **5 active claimed issues**. The limit counts only open issues claimed through this workflow; closing an issue or using `/unclaim` releases a slot.
+- Claims are serialized by an atomic repository lock. If the lock is left behind after a forced workflow termination, a maintainer must verify no claim workflow is active before clearing it; see [SWoC27 contribution automation](docs/swoc27-contribution-automation.md).
+- New issues receive the `SWoC27` label. Eligible issues also have exactly one of `Easy`, `Medium`, or `Hard`; unclear tasks are marked for maintainer review and cannot be claimed until classified.
+- Only the contributor assigned to the linked issue may submit the PR. Its description must contain exactly one closing reference (`Closes #123`, `Fixes #123`, or `Resolves #123`) to that open, eligible issue.
+- The automation rejects and closes PRs with a missing or invalid issue reference, an unassigned issue, or an author who does not match the assignee.
 
 ## 📜 Code of Conduct
 

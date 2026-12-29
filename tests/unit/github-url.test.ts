@@ -85,18 +85,18 @@ describe("parseGitHubUrl", () => {
 
   describe("E. URL without protocol", () => {
     it("should parse GitHub URL when protocol is omitted", () => {
-      const result = parseGitHubUrl("github.com/srnsksyp/nexus-wocs");
+      const result = parseGitHubUrl("github.com/shashankkshyp/nexus");
       expect(result).toEqual({
-        owner: "srnsksyp",
-        repo: "nexus-wocs",
+        owner: "shashankkshyp",
+        repo: "nexus",
       });
     });
 
     it("should parse www.github.com without protocol", () => {
-      const result = parseGitHubUrl("www.github.com/srnsksyp/nexus-wocs");
+      const result = parseGitHubUrl("www.github.com/shashankkshyp/nexus");
       expect(result).toEqual({
-        owner: "srnsksyp",
-        repo: "nexus-wocs",
+        owner: "shashankkshyp",
+        repo: "nexus",
       });
     });
 
