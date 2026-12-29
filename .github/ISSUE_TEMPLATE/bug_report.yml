@@ -1,0 +1,34 @@
+name: Bug report
+description: Report a reproducible Nexus issue for SWoC27.
+title: "Bug: "
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What is broken?
+      description: Describe the user-visible problem and affected area.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Include the smallest reliable set of steps.
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected and actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Affected components and likely scope
+      description: Note whether this appears to be a small fix, a moderate change, or a complex integration/backend issue. Maintainers confirm difficulty.
+    validations:
+      required: true

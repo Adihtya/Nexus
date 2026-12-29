@@ -1,9 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { GitHubApiError, GitHubClient } from './github-api.mjs';
+import { GitHubApiError, GitHubClient, SWOC27_LOCK_REF } from './github-api.mjs';
 import {
+  DIFFICULTY_LABELS,
   MAX_OPEN_CLAIMED_ISSUES,
+  SWOC27_LABEL,
+  issueDifficulty,
   isValidGitHubUsername,
   parseSlashCommand,
 } from './utils.mjs';
@@ -12,7 +15,7 @@ const MAINTAINER_PERMISSIONS = new Set(['admin', 'maintain', 'write']);
 
 /**
  * Handles `/claim` and `/unclaim` commands on `issue_comment.created`.
- * Uses a repository-wide atomic lock for `/claim` to enforce the strict 5-issue limit.
+ * Uses a repository-wide atomic lock for `/claim` to enforce the strict five-issue limit.
  * @param {GitHubClient} client
  * @param {object} event
  * @param {object} [options]
@@ -53,19 +56,13 @@ async function handleClaim(client, issueNumber, username, baseSha) {
     throw new Error('Missing baseSha for atomic claim lock.');
   }
 
-  const ownerId = process.env.WOCS_LOCK_OWNER || `${process.env.GITHUB_RUN_ID || 'local'}-${process.env.GITHUB_RUN_ATTEMPT || '1'}`;
+  const ownerId =
+    process.env.SWOC27_LOCK_OWNER ||
+    `${process.env.GITHUB_RUN_ID || 'local'}-${process.env.GITHUB_RUN_ATTEMPT || '1'}`;
   const lock = await client.acquireRepoLock(lockSha, { ownerId });
   const lockRef = typeof lock === 'string' ? lock : lock.lockRef;
-  const heartbeat =
-    typeof client.renewRepoLock === 'function'
-      ? setInterval(() => {
-          client.renewRepoLock(lockSha, { lockRef, ownerId }).catch(() => {});
-        }, 40_000)
-      : null;
-  if (heartbeat?.unref) heartbeat.unref();
 
   try {
-    // Re-fetch issue inside the lock to prevent race conditions
     const freshIssue = await client.getIssue(issueNumber);
 
     if (freshIssue.state !== 'open') {
@@ -76,9 +73,20 @@ async function handleClaim(client, issueNumber, username, baseSha) {
       return { action: 'claim', status: 'rejected-closed' };
     }
 
+    const labels = (freshIssue.labels || []).map((label) => (typeof label === 'string' ? label : label.name));
+    const difficulty = issueDifficulty(labels);
+    if (!labels.includes(SWOC27_LABEL) || !difficulty || labels.includes('needs-maintainer-review')) {
+      await client.createComment(
+        issueNumber,
+        `❌ @${username} This issue is not ready to claim. It must have the \`${SWOC27_LABEL}\` label and exactly one of ${DIFFICULTY_LABELS.map((label) => `\`${label}\``).join(', ')}. A maintainer will review unclear difficulty.`
+      );
+      return { action: 'claim', status: 'rejected-ineligible' };
+    }
+
     const currentAssignees = (freshIssue.assignees || []).map((a) => a.login);
     if (currentAssignees.length > 0) {
       if (currentAssignees.includes(username)) {
+        if (!labels.includes('claimed')) await client.addLabels(issueNumber, ['claimed']);
         await client.createComment(
           issueNumber,
           `ℹ️ @${username} You have already claimed this issue.`
@@ -92,30 +100,25 @@ async function handleClaim(client, issueNumber, username, baseSha) {
       return { action: 'claim', status: 'rejected-already-assigned' };
     }
 
-    const openAssigned = await client.listOpenAssignedIssues(username);
-    if (openAssigned.length >= MAX_OPEN_CLAIMED_ISSUES) {
+    const activeClaims = await client.listOpenClaimedIssues(username);
+    if (activeClaims.length >= MAX_OPEN_CLAIMED_ISSUES) {
       await client.createComment(
         issueNumber,
-        `🚫 @${username} You currently have **${openAssigned.length}** open assigned issues (maximum allowed: **${MAX_OPEN_CLAIMED_ISSUES}**).\n\nPlease complete or \`/unclaim\` an existing issue before claiming another.`
+        `🚫 @${username} You currently have **${activeClaims.length}** active SWoC27 claims (maximum allowed: **${MAX_OPEN_CLAIMED_ISSUES}**).\n\nPlease complete, close, or \`/unclaim\` an existing issue before claiming another.`
       );
-      return { action: 'claim', status: 'rejected-limit-reached', openCount: openAssigned.length };
+      return { action: 'claim', status: 'rejected-limit-reached', openCount: activeClaims.length };
     }
 
+    if (!labels.includes('claimed')) await client.addLabels(issueNumber, ['claimed']);
     await client.addAssignees(issueNumber, [username]);
-
-    const existingLabels = (freshIssue.labels || []).map((l) => (typeof l === 'string' ? l : l.name));
-    if (!existingLabels.includes('claimed')) {
-      await client.addLabels(issueNumber, ['claimed']);
-    }
 
     await client.createComment(
       issueNumber,
-      `✅ @${username} has claimed this issue! (${openAssigned.length + 1}/${MAX_OPEN_CLAIMED_ISSUES} active claims)\n\nRemember to link your PR with \`Closes #${issueNumber}\`.`
+      `✅ @${username} has claimed this issue! (${activeClaims.length + 1}/${MAX_OPEN_CLAIMED_ISSUES} active claims)\n\nRemember to link your PR with \`Closes #${issueNumber}\`.`
     );
 
-    return { action: 'claim', status: 'claimed', username, openCount: openAssigned.length + 1 };
+    return { action: 'claim', status: 'claimed', username, openCount: activeClaims.length + 1 };
   } finally {
-    if (heartbeat) clearInterval(heartbeat);
     await client.releaseRepoLock(lockRef, { ownerId });
   }
 }
@@ -190,19 +193,21 @@ async function main() {
   const client = new GitHubClient({ token, owner, repo });
 
   if (process.argv.includes('--cleanup-lock')) {
-    const ownerId = process.env.WOCS_LOCK_OWNER || `${process.env.GITHUB_RUN_ID || 'local'}-${process.env.GITHUB_RUN_ATTEMPT || '1'}`;
-    await client.releaseRepoLock('refs/wocs/claim-lock', { ownerId });
-    console.log('[wocs-issue-claim] Cleanup lock completed for owner:', ownerId);
+    const ownerId =
+      process.env.SWOC27_LOCK_OWNER ||
+      `${process.env.GITHUB_RUN_ID || 'local'}-${process.env.GITHUB_RUN_ATTEMPT || '1'}`;
+    await client.releaseRepoLock(SWOC27_LOCK_REF, { ownerId });
+    console.log('[swoc27-issue-claim] Cleanup lock completed for owner:', ownerId);
     return;
   }
 
   const result = await handleIssueComment(client, event, { baseSha });
-  console.log('[wocs-issue-claim]', JSON.stringify(result));
+  console.log('[swoc27-issue-claim]', JSON.stringify(result));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   main().catch((err) => {
-    console.error('[wocs-issue-claim] Error:', err);
+    console.error('[swoc27-issue-claim] Error:', err);
     process.exit(1);
   });
 }
