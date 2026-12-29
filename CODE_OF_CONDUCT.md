@@ -2,7 +2,7 @@
 
 ## Our commitment
 
-We want Nexus and its Winter of Code community to be welcoming and respectful for everyone, regardless of age, body size, disability, ethnicity, gender identity and expression, level of experience, nationality, personal appearance, race, religion, or sexual identity and orientation.
+We want Nexus and its community to be welcoming and respectful for everyone, regardless of age, body size, disability, ethnicity, gender identity and expression, level of experience, nationality, personal appearance, race, religion, or sexual identity and orientation.
 
 We are committed to providing a friendly, safe, and inclusive environment for all participants.
 
