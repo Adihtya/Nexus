@@ -88,7 +88,7 @@ describe("parseGitHubUrl", () => {
       const result = parseGitHubUrl("github.com/shashankkshyp/nexus");
       expect(result).toEqual({
         owner: "shashankkshyp",
-        repo: "nexus-wocs",
+        repo: "nexus",
       });
     });
 
@@ -96,7 +96,7 @@ describe("parseGitHubUrl", () => {
       const result = parseGitHubUrl("www.github.com/shashankkshyp/nexus");
       expect(result).toEqual({
         owner: "shashankkshyp",
-        repo: "nexus-wocs",
+        repo: "nexus",
       });
     });
 

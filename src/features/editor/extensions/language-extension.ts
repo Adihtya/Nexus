@@ -5,11 +5,19 @@ import { css } from "@codemirror/lang-css";
 import { json } from "@codemirror/lang-json";
 import { markdown } from "@codemirror/lang-markdown";
 import { python } from "@codemirror/lang-python";
+import {
+  getLanguageName,
+  hasLanguageGrammar,
+} from "./language-metadata";
 
-export const getLanguageExtension = (filename: string): Extension => {
-  const ext = filename.split(".").pop()?.toLowerCase();
+export { getLanguageName, hasLanguageGrammar };
 
-  switch(ext) {
+const createExtensionForFile = (filename: string): Extension => {
+  const ext = filename.includes(".")
+    ? filename.split(".").pop()?.toLowerCase()
+    : undefined;
+
+  switch (ext) {
     case "js":
       return javascript();
     case "jsx":
@@ -33,3 +41,7 @@ export const getLanguageExtension = (filename: string): Extension => {
       return [];
   }
 };
+
+/** Resolves the CodeMirror extension for a filename. */
+export const getLanguageExtension = (filename: string): Extension =>
+  createExtensionForFile(filename);

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useSelectedProjectStore } from "../store/use-selected-project-store";
 import { Poppins } from "next/font/google";
 import { SparkleIcon } from "lucide-react";
 import { FaGithub } from "react-icons/fa";
@@ -26,16 +27,78 @@ const font = Poppins({
   weight: ["400", "500", "600", "700"],
 });
 
+export const isEditableElement = (target: EventTarget | null): boolean => {
+  if (!target || !(target instanceof Element)) {
+    return false;
+  }
+
+  const tagName = target.tagName.toLowerCase();
+  if (tagName === "input" || tagName === "textarea" || tagName === "select") {
+    return true;
+  }
+
+  const htmlElement = target as HTMLElement;
+  if (
+    htmlElement.isContentEditable ||
+    htmlElement.contentEditable === "true" ||
+    htmlElement.contentEditable === "" ||
+    htmlElement.getAttribute?.("contenteditable") === "true" ||
+    htmlElement.getAttribute?.("contenteditable") === ""
+  ) {
+    return true;
+  }
+
+  if (
+    target.closest?.("[contenteditable='true']") !== null &&
+    target.closest?.("[contenteditable='true']") !== undefined
+  ) {
+    return true;
+  }
+
+  if (
+    target.closest?.("[contenteditable='']") !== null &&
+    target.closest?.("[contenteditable='']") !== undefined
+  ) {
+    return true;
+  }
+
+  if (
+    target.closest?.("[contenteditable]:not([contenteditable='false'])") !== null &&
+    target.closest?.("[contenteditable]:not([contenteditable='false'])") !== undefined
+  ) {
+    return true;
+  }
+
+  return false;
+};
+
 export const ProjectsView = () => {
   const createProject = useCreateProject();
+  const rehydrateSelectedProject = useSelectedProjectStore.persist.rehydrate;
 
   const [commandDialogOpen, setCommandDialogOpen] = useState(false);
   const [importDialogOpen, setImportDialogOpen] = useState(false);
   const [newProjectDialogOpen, setNewProjectDialogOpen] = useState(false);
 
   useEffect(() => {
+    void rehydrateSelectedProject();
+  }, [rehydrateSelectedProject]);
+
+  useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey) {
+        if (
+          document.querySelector(
+            '[data-slot="dialog-content"][data-state="open"], [data-slot="alert-dialog-content"][data-state="open"]'
+          )
+        ) {
+          return;
+        }
+
+        if (isEditableElement(e.target)) {
+          return;
+        }
+
         if (e.key === "k") {
           e.preventDefault();
           setCommandDialogOpen(true);
@@ -116,7 +179,10 @@ export const ProjectsView = () => {
                 </div>
               </Button>
             </div>
-            <ProjectsList onViewAll={() => setCommandDialogOpen(true)} />
+            <ProjectsList
+              onViewAll={() => setCommandDialogOpen(true)}
+              onCreateProject={() => setNewProjectDialogOpen(true)}
+            />
           </div>
         </div>
       </div>

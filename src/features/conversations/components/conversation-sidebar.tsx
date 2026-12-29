@@ -7,7 +7,9 @@ import {
   Conversation,
   ConversationContent,
   ConversationScrollButton,
+  ConversationScrollManager,
 } from "@/components/ai-elements/conversation";
+import { ConversationScrollStore } from "../utils/scroll-position";
 import {
   Message,
   MessageContent,
@@ -17,7 +19,9 @@ import {
 } from "@/components/ai-elements/message";
 import {
   PromptInput,
+  PromptInputAttachmentButton,
   PromptInputBody,
+  PromptInputVoiceButton,
   PromptInputFooter,
   PromptInputSubmit,
   PromptInputTextarea,
@@ -77,6 +81,7 @@ export const ConversationSidebar = ({
     return conversations?.[0]?._id ?? null;
   })();
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const scrollStoreRef = useRef(new ConversationScrollStore());
 
   useEffect(() => {
     onActiveConversationChange?.(activeConversationId);
@@ -177,6 +182,27 @@ export const ConversationSidebar = ({
       });
     } catch {
       toast.error("Message failed to send");
+    }
+  };
+
+  const handleCopyMessage = async (content: string) => {
+    const toastId = "copy-assistant-response";
+
+    try {
+      if (
+        typeof navigator === "undefined" ||
+        typeof navigator.clipboard?.writeText !== "function"
+      ) {
+        throw new Error("Clipboard API unavailable");
+      }
+
+      await navigator.clipboard.writeText(content);
+      toast.success("Response copied to clipboard", { id: toastId });
+    } catch {
+      // Reuse the same toast ID so a failed retry replaces an earlier success.
+      toast.error("Couldn't copy response. Copy it manually and try again.", {
+        id: toastId,
+      });
     }
   };
 
@@ -290,11 +316,10 @@ export const ConversationSidebar = ({
           message: trimmedMessage,
         },
       });
+      setInput("");
     } catch {
       toast.error("Message failed to send");
     }
-
-    setInput("");
   };
 
   return (
@@ -305,6 +330,7 @@ export const ConversationSidebar = ({
         onOpenChange={setPastConversationsOpen}
         onSelect={setSelectedConversationId}
         onDeleted={(deletedId) => {
+          scrollStoreRef.current.delete(deletedId);
           if (selectedConversationId === deletedId) {
             const remaining = conversations?.filter((c) => c._id !== deletedId) ?? [];
             setSelectedConversationId(remaining[0]?._id ?? null);
@@ -338,6 +364,11 @@ export const ConversationSidebar = ({
           </div>
         </div>
         <Conversation className="flex-1">
+          <ConversationScrollManager
+            conversationId={activeConversationId}
+            messageCount={conversationMessages?.length ?? 0}
+            scrollStore={scrollStoreRef.current}
+          />
           <ConversationContent>
             {conversationMessages?.map((message, messageIndex) => {
               const messageEvents = (executionEvents ?? []).filter(
@@ -399,9 +430,7 @@ export const ConversationSidebar = ({
                             </MessageAction>
                           )}
                         <MessageAction
-                          onClick={() => {
-                            navigator.clipboard.writeText(message.content);
-                          }}
+                          onClick={() => handleCopyMessage(message.content)}
                           label="Copy"
                           tooltip="Copy"
                         >
@@ -421,15 +450,29 @@ export const ConversationSidebar = ({
               <PromptInputTextarea
                 ref={textareaRef}
                 placeholder="Ask Nexus anything..."
+                className="max-h-48 min-h-12 w-full min-w-0 resize-none overflow-y-auto"
                 onChange={(e) => setInput(e.target.value)}
                 value={input}
                 disabled={isProcessing}
               />
             </PromptInputBody>
-            <PromptInputFooter>
-              <PromptInputTools />
+            <PromptInputFooter className="flex-wrap items-center">
+              <PromptInputTools className="min-w-0 flex-wrap">
+                <PromptInputAttachmentButton />
+                <PromptInputVoiceButton
+                  onTranscript={(transcript) =>
+                    setInput((current) =>
+                      current.trim()
+                        ? `${current.trim()} ${transcript}`
+                        : transcript,
+                    )
+                  }
+                />
+              </PromptInputTools>
               <PromptInputSubmit
+                aria-label={isProcessing ? "Cancel request" : "Send message"}
                 disabled={isProcessing ? false : !input.trim()}
+                onStop={handleCancel}
                 status={isProcessing ? "streaming" : undefined}
               />
             </PromptInputFooter>

@@ -6,6 +6,7 @@ import { useRef, useState } from "react";
 import { CloudCheckIcon, LoaderIcon, SettingsIcon } from "lucide-react";
 import { UserButton } from "@clerk/nextjs";
 import { Poppins } from "next/font/google";
+import { toast } from "sonner";
 import { formatDistanceToNow } from "date-fns";
 
 import {
@@ -48,7 +49,7 @@ export const Navbar = ({
   const isCommittedRef = useRef(false);
 
   const handleStartRename = () => {
-    if (!project) return;
+    if (!project || isRenamePending) return;
     isCommittedRef.current = false;
     setName(project.name);
     setIsRenaming(true);
@@ -97,10 +98,10 @@ export const Navbar = ({
 
   return (
     <nav className="flex justify-between items-center gap-x-2 p-2 bg-sidebar border-b">
-      <div className="flex items-center gap-x-2">
-        <Breadcrumb>
-          <BreadcrumbList className="gap-0!">
-            <BreadcrumbItem>
+      <div className="flex items-center gap-x-2 min-w-0 flex-1 overflow-hidden">
+        <Breadcrumb className="min-w-0">
+          <BreadcrumbList className="gap-0! flex-nowrap min-w-0">
+            <BreadcrumbItem className="shrink-0">
               <BreadcrumbLink
                 className="flex items-center gap-1.5"
                 asChild
@@ -129,8 +130,8 @@ export const Navbar = ({
                 </Button>
               </BreadcrumbLink>
             </BreadcrumbItem>
-            <BreadcrumbSeparator className="ml-0! mr-1" />
-            <BreadcrumbItem>
+            <BreadcrumbSeparator className="ml-0! mr-1 shrink-0" />
+            <BreadcrumbItem className="min-w-0">
               {isRenaming ? (
                 <input
                   autoFocus
@@ -141,12 +142,13 @@ export const Navbar = ({
                   onBlur={handleSubmit}
                   onKeyDown={handleKeyDown}
                   disabled={isRenamePending}
-                  className="text-sm bg-transparent text-foreground outline-none focus:ring-1 focus:ring-inset focus:ring-ring font-medium max-w-40 truncate"
+                  className="text-sm bg-transparent text-foreground outline-none focus:ring-1 focus:ring-inset focus:ring-ring font-medium min-w-0 w-full max-w-40 truncate"
                 />
               ) : (
                 <BreadcrumbPage
                   onClick={handleStartRename}
-                  className="text-sm cursor-pointer hover:text-primary font-medium max-w-40 truncate"
+                  title={project?.name}
+                  className="text-sm cursor-pointer hover:text-primary font-medium block max-w-40 sm:max-w-56 truncate text-ellipsis"
                 >
                   {project?.name ?? "Loading..."}
                 </BreadcrumbPage>
@@ -205,7 +207,7 @@ export const Navbar = ({
           </Tooltip>
         )}
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2 shrink-0">
         <Button
           variant="ghost"
           size="icon-sm"

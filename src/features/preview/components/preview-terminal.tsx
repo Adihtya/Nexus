@@ -7,6 +7,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 
 interface PreviewTerminalProps {
+  projectId?: string;
   output?: string;
   onData?: (data: string) => void;
   onResize?: (dimensions: { cols: number; rows: number }) => void;
@@ -15,6 +16,7 @@ interface PreviewTerminalProps {
 }
 
 export const PreviewTerminal = ({
+  projectId,
   output = "",
   onData,
   onResize,
@@ -25,6 +27,9 @@ export const PreviewTerminal = ({
   const terminalRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
   const lastLengthRef = useRef(0);
+  const previousProjectIdRef = useRef(projectId);
+  const resizeFrameRef = useRef<number | null>(null);
+  const lastDimensionsRef = useRef<{ cols: number; rows: number } | null>(null);
   const onDataRef = useRef(onData);
   const onResizeRef = useRef(onResize);
 
@@ -80,36 +85,54 @@ export const PreviewTerminal = ({
       onDataRef.current?.(data);
     });
 
-    // Helper to safely fit and notify parent of dimension changes
+    // Fit once per animation frame so ResizeObserver and window resize bursts coalesce.
+    // Only report a dimension change when xterm's actual grid changes.
+    lastDimensionsRef.current = null;
     const handleFit = () => {
       if (!containerRef.current || !terminalRef.current || !fitAddonRef.current) {
         return;
       }
       try {
-        const { clientWidth, clientHeight } = containerRef.current;
-        if (clientWidth <= 0 || clientHeight <= 0) return;
-
+        // Let the fit addon handle temporarily hidden/zero-sized containers.
+        // It safely no-ops or throws when the element cannot be measured.
         fitAddon.fit();
-        if (terminal.cols > 0 && terminal.rows > 0) {
-          onResizeRef.current?.({ cols: terminal.cols, rows: terminal.rows });
-        }
+        const dimensions = { cols: terminal.cols, rows: terminal.rows };
+        if (dimensions.cols <= 0 || dimensions.rows <= 0) return;
+
+        const previous = lastDimensionsRef.current;
+        if (previous?.cols === dimensions.cols && previous.rows === dimensions.rows) return;
+
+        lastDimensionsRef.current = dimensions;
+        onResizeRef.current?.(dimensions);
       } catch {
         // Ignore fit errors when container is momentarily invisible or detaching
       }
     };
 
-    const rafId = requestAnimationFrame(handleFit);
+    const scheduleFit = () => {
+      if (resizeFrameRef.current !== null) return;
+      resizeFrameRef.current = window.requestAnimationFrame(() => {
+        resizeFrameRef.current = null;
+        handleFit();
+      });
+    };
 
-    const resizeObserver = new ResizeObserver(() => {
-      handleFit();
-    });
+    // Attempt an initial fit immediately. If the pane is not measurable yet,
+    // FitAddon safely no-ops or throws; ResizeObserver will schedule another
+    // fit as soon as the browser completes the pane layout.
+    handleFit();
+
+    const resizeObserver = new ResizeObserver(scheduleFit);
     resizeObserver.observe(containerRef.current);
 
-    window.addEventListener("resize", handleFit);
+    window.addEventListener("resize", scheduleFit);
 
     return () => {
-      cancelAnimationFrame(rafId);
-      window.removeEventListener("resize", handleFit);
+      if (resizeFrameRef.current !== null) {
+        window.cancelAnimationFrame(resizeFrameRef.current);
+        resizeFrameRef.current = null;
+      }
+      window.removeEventListener("resize", scheduleFit);
       resizeObserver.disconnect();
       dataDisposable.dispose();
       terminal.dispose();
@@ -117,6 +140,16 @@ export const PreviewTerminal = ({
       fitAddonRef.current = null;
     };
   }, [disabled]);
+
+  // A terminal instance is reused across project navigation. Clear it only
+  // when the active project actually changes (not on the initial mount).
+  useEffect(() => {
+    if (previousProjectIdRef.current === projectId) return;
+
+    terminalRef.current?.clear();
+    lastLengthRef.current = 0;
+    previousProjectIdRef.current = projectId;
+  }, [projectId]);
 
   // Handle output streaming
   useEffect(() => {

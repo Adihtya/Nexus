@@ -1,11 +1,16 @@
 import Image from "next/image";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangleIcon, CheckIcon, RefreshCwIcon, SaveIcon, WrapTextIcon } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AlertTriangleIcon, CheckIcon, MapIcon, RefreshCwIcon, SaveIcon, WrapTextIcon } from "lucide-react";
 
 import { useFile, useUpdateFile } from "@/features/projects/hooks/use-files";
 
 import { CodeEditor, type CursorPosition } from "./code-editor";
 import { useEditor } from "../hooks/use-editor";
+import { useEditorPreferences } from "../hooks/use-editor-preferences";
+import {
+  getLanguageName,
+  hasLanguageGrammar,
+} from "../extensions/language-extension";
 import { TopNavigation } from "./top-navigation";
 import { FileBreadcrumbs } from "./file-breadcrumbs";
 import { Id } from "../../../../convex/_generated/dataModel";
@@ -36,9 +41,15 @@ export const EditorView = ({
     hasDirtyTabs,
   } = useEditor(projectId);
 
+  const {
+    lineWrapping,
+    minimapEnabled,
+    toggleLineWrapping,
+    toggleMinimap,
+  } = useEditorPreferences();
+
   const activeFile = useFile(activeTabId);
   const updateFile = useUpdateFile();
-  const [lineWrapping, setLineWrapping] = useState(false);
   const [cursorPosition, setCursorPosition] = useState<CursorPosition>({ line: 1, column: 1 });
   const autosaveTimersRef = useRef<Map<Id<"files">, NodeJS.Timeout>>(new Map());
 
@@ -88,6 +99,35 @@ export const EditorView = ({
   const isSaving = activeTabData?.isSaving ?? false;
   const saveError = activeTabData?.saveError ?? null;
   const hasConflict = activeTabData?.hasConflict ?? false;
+
+  const languageName =
+    activeFile && !activeFile.storageId
+      ? getLanguageName(activeFile.name)
+      : null;
+  const isLanguageFallback =
+    activeFile && !activeFile.storageId
+      ? !hasLanguageGrammar(activeFile.name)
+      : false;
+  const saveStatus = hasConflict
+    ? "Conflict"
+    : isSaving
+      ? "Saving"
+      : saveError
+        ? "Save failed"
+        : isDirty
+          ? "Unsaved"
+          : activeFile
+            ? "Saved"
+            : null;
+  const saveStatusClass = hasConflict
+    ? "text-amber-500"
+    : isSaving
+      ? "text-blue-500"
+      : saveError
+        ? "text-red-500"
+        : isDirty
+          ? "text-amber-500"
+          : "text-emerald-500";
 
   // Immediate save implementation (used by debounce and manual shortcut Ctrl+S / Cmd+S)
   const performSave = useCallback(
@@ -150,20 +190,77 @@ export const EditorView = ({
       ? activeTabData.buffer
       : (activeFile?.content ?? "");
 
+  const { wordCount, characterCount } = useMemo(() => {
+    const trimmedValue = editorValue.trim();
+
+    return {
+      wordCount: trimmedValue ? trimmedValue.split(/\s+/u).length : 0,
+      characterCount: Array.from(editorValue).length,
+    };
+  }, [editorValue]);
+
   return (
     <div className="h-full flex flex-col">
       <div className="flex items-center">
         <TopNavigation projectId={projectId} />
       </div>
       <div className="flex items-center justify-between border-b px-2 py-0.5 text-xs text-muted-foreground bg-muted/20">
-        <div className="flex items-center">
+        <div className="flex min-w-0 items-center gap-3">
           {activeTabId && <FileBreadcrumbs projectId={projectId} />}
+          {languageName && saveStatus && (
+            <div
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+              data-testid="editor-language-save-status"
+              title={saveError ?? undefined}
+              className="flex shrink-0 items-center gap-1.5"
+            >
+              <span>{languageName}</span>
+              {isLanguageFallback && (
+                <span
+                  className="text-xs text-muted-foreground/80"
+                  title="No syntax highlighting grammar is registered for this file extension; using plain text fallback."
+                  data-testid="editor-language-fallback"
+                >
+                  (no syntax grammar)
+                </span>
+              )}
+              <span aria-hidden="true">·</span>
+              <span className={saveStatusClass}>
+                {saveStatus === "Saved" && <CheckIcon className="mr-1 inline size-3" />}
+                {saveStatus === "Saving" && <RefreshCwIcon className="mr-1 inline size-3 animate-spin" />}
+                {saveStatus === "Conflict" && <AlertTriangleIcon className="mr-1 inline size-3" />}
+                {saveStatus === "Saving"
+                  ? "Saving..."
+                  : saveError
+                    ? `Save failed: ${saveError}`
+                    : saveStatus}
+              </span>
+            </div>
+          )}
         </div>
         <div className="flex items-center gap-2 pr-2">
           <Button
             variant="ghost"
             size="xs"
-            onClick={() => setLineWrapping((prev) => !prev)}
+            onClick={toggleMinimap}
+            aria-label="Minimap"
+            aria-pressed={minimapEnabled}
+            title={minimapEnabled ? "Disable minimap" : "Enable minimap"}
+            className={`h-5 px-1.5 text-xs transition-colors ${
+              minimapEnabled
+                ? "bg-accent text-accent-foreground hover:bg-accent/80"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            <MapIcon className="size-3" />
+            <span>Minimap</span>
+          </Button>
+          <Button
+            variant="ghost"
+            size="xs"
+            onClick={toggleLineWrapping}
             aria-label="Line wrapping"
             aria-pressed={lineWrapping}
             title={lineWrapping ? "Disable line wrapping" : "Enable line wrapping"}
@@ -188,30 +285,15 @@ export const EditorView = ({
             <SaveIcon className="size-3" />
             <span>Save</span>
           </Button>
-          {isSaving && (
-            <span className="flex items-center gap-1 text-blue-500">
-              <RefreshCwIcon className="size-3 animate-spin" /> Saving...
-            </span>
-          )}
-          {!isSaving && saveError && (
-            <span className="flex items-center gap-1 text-red-500 font-medium">
-              <AlertTriangleIcon className="size-3" /> Save failed: {saveError}
-            </span>
-          )}
-          {!isSaving && !saveError && isDirty && (
-            <span className="flex items-center gap-1 text-amber-500">
-              <span className="size-1.5 rounded-full bg-amber-500" /> Unsaved changes
-            </span>
-          )}
-          {!isSaving && !saveError && !isDirty && activeFile && (
-            <span className="flex items-center gap-1 text-emerald-500">
-              <CheckIcon className="size-3" /> Saved
-            </span>
-          )}
           {isActiveFileText && (
-            <span className="text-muted-foreground select-none" data-testid="editor-cursor-position">
-              Ln {cursorPosition.line}, Col {cursorPosition.column}
-            </span>
+            <>
+              <span className="text-muted-foreground select-none" data-testid="editor-document-count">
+                Words: {wordCount} · Characters: {characterCount}
+              </span>
+              <span className="text-muted-foreground select-none" data-testid="editor-cursor-position">
+                Ln {cursorPosition.line}, Col {cursorPosition.column}
+              </span>
+            </>
           )}
         </div>
       </div>
@@ -265,6 +347,7 @@ export const EditorView = ({
             fileName={activeFile.name}
             initialValue={editorValue}
             lineWrapping={lineWrapping}
+            minimapEnabled={minimapEnabled}
             onChange={handleBufferChange}
             onSave={handleManualSave}
             conversationId={conversationId}

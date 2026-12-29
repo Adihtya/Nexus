@@ -5,16 +5,41 @@ import { render, screen, fireEvent, act } from "@testing-library/react";
 
 // Mock @xterm/xterm and @xterm/addon-fit
 let mockClearFn = vi.fn();
+let mockResetFn = vi.fn();
 let mockWriteFn = vi.fn();
 let mockDisposeFn = vi.fn();
 let mockFocusFn = vi.fn();
+const { mockFitFn } = vi.hoisted(() => ({ mockFitFn: vi.fn() }));
+let mockTerminalInstances: Array<{ cols: number; rows: number }> = [];
+let mockResizeObserverCallback: (() => void) | null = null;
+const mockAnimationFrames = new Map<number, FrameRequestCallback>();
+let mockAnimationFrameId = 0;
 const mockOnDataFn = vi.fn(() => ({ dispose: vi.fn() }));
+const mockSetPreviewLayout = vi.fn();
+
+const flushAnimationFrames = () => {
+  // Drain frames scheduled by layout/observer callbacks as well as the
+  // original request. The browser may enqueue another frame during a fit.
+  let iterations = 0;
+  while (mockAnimationFrames.size > 0 && iterations < 10) {
+    const callbacks = Array.from(mockAnimationFrames.values());
+    mockAnimationFrames.clear();
+    act(() => {
+      callbacks.forEach((callback) => callback(0));
+    });
+    iterations += 1;
+  }
+};
 
 vi.mock("@xterm/xterm", () => {
   class MockTerminal {
+    constructor() {
+      mockTerminalInstances.push(this);
+    }
     open = vi.fn();
     loadAddon = vi.fn();
     clear = mockClearFn;
+    reset = mockResetFn;
     write = mockWriteFn;
     dispose = mockDisposeFn;
     focus = mockFocusFn;
@@ -27,13 +52,11 @@ vi.mock("@xterm/xterm", () => {
   };
 });
 
-vi.mock("@xterm/addon-fit", () => {
-  return {
-    FitAddon: vi.fn().mockImplementation(() => ({
-      fit: vi.fn(),
-    })),
-  };
-});
+vi.mock("@xterm/addon-fit", () => ({
+  FitAddon: class MockFitAddon {
+    fit = mockFitFn;
+  },
+}));
 
 // Mock CSS import
 vi.mock("@xterm/xterm/css/xterm.css", () => ({}));
@@ -48,12 +71,21 @@ vi.mock("sonner", () => ({
   },
 }));
 
-// Mock allotment and popovers
-vi.mock("allotment", () => ({
-  Allotment: Object.assign(
-    ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-    { Pane: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }
+// Mock the v4 panel primitives while preserving their accessible DOM contract.
+vi.mock("react-resizable-panels", () => ({
+  Group: ({ children, className, orientation }: { children: React.ReactNode; className?: string; orientation?: string }) => (
+    <div className={className} data-orientation={orientation}>{children}</div>
   ),
+  Panel: ({ children, className }: { children: React.ReactNode; className?: string }) => (
+    <div className={className}>{children}</div>
+  ),
+  Separator: ({ children, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
+    <div role="separator" tabIndex={0} {...props}>{children}</div>
+  ),
+  useGroupRef: () => React.useRef({
+    getLayout: () => ({ preview: 65, terminal: 35 }),
+    setLayout: mockSetPreviewLayout,
+  }),
 }));
 
 vi.mock("@/features/preview/components/preview-settings-popover", () => ({
@@ -62,6 +94,7 @@ vi.mock("@/features/preview/components/preview-settings-popover", () => ({
 
 // Mock useWebContainer
 let mockRestart = vi.fn();
+const mockResync = vi.fn();
 const mockSendTerminalInput = vi.fn();
 const mockResizeTerminal = vi.fn();
 const mockInterruptForegroundProcess = vi.fn();
@@ -69,6 +102,9 @@ let mockTerminalOutput = "";
 let mockStatus = "ready";
 let mockPreviewUrl: string | null = "http://localhost:3000";
 let mockError: string | null = null;
+const mockIsSyncing = false;
+const mockSyncError: string | null = null;
+const mockIsStale = false;
 
 vi.mock("@/features/preview/hooks/use-webcontainer", () => ({
   useWebContainer: () => ({
@@ -76,6 +112,10 @@ vi.mock("@/features/preview/hooks/use-webcontainer", () => ({
     previewUrl: mockPreviewUrl,
     error: mockError,
     restart: mockRestart,
+    resync: mockResync,
+    isSyncing: mockIsSyncing,
+    syncError: mockSyncError,
+    isStale: mockIsStale,
     terminalOutput: mockTerminalOutput,
     sendTerminalInput: mockSendTerminalInput,
     resizeTerminal: mockResizeTerminal,
@@ -95,9 +135,48 @@ describe("Issue #47 — Accessible Clear-Terminal Control", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockClearFn = vi.fn();
+    mockResetFn = vi.fn();
     mockWriteFn = vi.fn();
     mockDisposeFn = vi.fn();
     mockFocusFn = vi.fn();
+    mockFitFn.mockReset();
+    mockTerminalInstances = [];
+    mockResizeObserverCallback = null;
+    mockAnimationFrames.clear();
+    mockAnimationFrameId = 0;
+    // Install the scheduler directly on the jsdom window. Defining the
+    // properties avoids spy wrappers being bypassed by the environment's
+    // global/window animation-frame bindings.
+    const requestFrame = (callback: FrameRequestCallback) => {
+      const id = ++mockAnimationFrameId;
+      mockAnimationFrames.set(id, callback);
+      return id;
+    };
+    const cancelFrame = (id: number) => {
+      mockAnimationFrames.delete(id);
+    };
+    Object.defineProperty(window, "requestAnimationFrame", {
+      configurable: true,
+      writable: true,
+      value: vi.fn(requestFrame),
+    });
+    Object.defineProperty(window, "cancelAnimationFrame", {
+      configurable: true,
+      writable: true,
+      value: vi.fn(cancelFrame),
+    });
+    // jsdom can expose distinct global and window bindings; keep both pointed
+    // at the same deterministic queue used by the component and the test.
+    Object.defineProperty(globalThis, "requestAnimationFrame", {
+      configurable: true,
+      writable: true,
+      value: vi.fn(requestFrame),
+    });
+    Object.defineProperty(globalThis, "cancelAnimationFrame", {
+      configurable: true,
+      writable: true,
+      value: vi.fn(cancelFrame),
+    });
     mockRestart = vi.fn();
     mockTerminalOutput = "";
     mockStatus = "ready";
@@ -106,14 +185,124 @@ describe("Issue #47 — Accessible Clear-Terminal Control", () => {
 
     // Polyfill ResizeObserver for jsdom
     global.ResizeObserver = class ResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        mockResizeObserverCallback = () => callback([], this);
+      }
       observe() {}
       unobserve() {}
-      disconnect() {}
-    };
+      disconnect() {
+        mockResizeObserverCallback = null;
+      }
+    } as unknown as typeof ResizeObserver;
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    Reflect.deleteProperty(HTMLDivElement.prototype, "clientWidth");
+    Reflect.deleteProperty(HTMLDivElement.prototype, "clientHeight");
+    mockAnimationFrames.clear();
+  });
+
+  it("resets the terminal buffer and output offset when the active project changes", () => {
+    const { rerender } = render(
+      <PreviewTerminal projectId="project-1" output="previous project output" />,
+    );
+
+    expect(mockWriteFn).toHaveBeenCalledTimes(1);
+    expect(mockWriteFn.mock.calls[0][0]).toBe("previous project output");
+
+    rerender(
+      <PreviewTerminal projectId="project-2" output="new project output" />,
+    );
+
+    expect(mockClearFn).toHaveBeenCalledTimes(1);
+    expect(mockResetFn).not.toHaveBeenCalled();
+    expect(mockWriteFn).toHaveBeenCalledTimes(2);
+    expect(mockWriteFn.mock.calls[1][0]).toBe("new project output");
+  });
+
+  it("reports changed terminal dimensions once when pane resize notifications are bursty", () => {
+    const onResize = vi.fn();
+
+    // Make the terminal pane measurable before its mount effect schedules
+    // the initial fit. jsdom otherwise reports zero dimensions during layout.
+    Object.defineProperty(HTMLDivElement.prototype, "clientWidth", {
+      configurable: true,
+      get: () => 800,
+    });
+    Object.defineProperty(HTMLDivElement.prototype, "clientHeight", {
+      configurable: true,
+      get: () => 400,
+    });
+
+    render(<PreviewTerminal onResize={onResize} />);
+    flushAnimationFrames();
+    expect(mockFitFn).toHaveBeenCalledTimes(1);
+    expect(onResize).toHaveBeenCalledTimes(1);
+    expect(onResize).toHaveBeenLastCalledWith({ cols: 80, rows: 24 });
+
+    // Several observer notifications for one pane resize collapse into one fit.
+    const terminal = mockTerminalInstances[0];
+    terminal.cols = 120;
+    terminal.rows = 36;
+    act(() => {
+      mockResizeObserverCallback?.();
+      mockResizeObserverCallback?.();
+      mockResizeObserverCallback?.();
+    });
+    expect(mockAnimationFrames.size).toBe(1);
+    flushAnimationFrames();
+
+    expect(mockFitFn).toHaveBeenCalledTimes(2);
+    expect(onResize).toHaveBeenCalledTimes(2);
+    expect(onResize).toHaveBeenLastCalledWith({ cols: 120, rows: 36 });
+
+    // An observer notification with the same grid must not resize the shell again.
+    act(() => mockResizeObserverCallback?.());
+    flushAnimationFrames();
+    expect(mockFitFn).toHaveBeenCalledTimes(3);
+    expect(onResize).toHaveBeenCalledTimes(2);
+
+    // A row-only change is still propagated.
+    terminal.rows = 35;
+    act(() => mockResizeObserverCallback?.());
+    flushAnimationFrames();
+    expect(onResize).toHaveBeenCalledTimes(3);
+    expect(onResize).toHaveBeenLastCalledWith({ cols: 120, rows: 35 });
+  });
+
+  it("exposes a focusable resize separator with an accessible name", () => {
+    render(<PreviewView projectId={"proj_1" as Id<"projects">} />);
+
+    const separator = screen.getByRole("separator", { name: "Resize preview and terminal" });
+    expect(separator.getAttribute("tabindex")).toBe("0");
+  });
+
+
+  it("registers an imperative reset for the preview and terminal split", () => {
+    let resetLayout: (() => void) | null = null;
+    render(
+      <PreviewView
+        projectId={"proj_1" as Id<"projects">}
+        onRegisterReset={(reset) => {
+          resetLayout = reset;
+        }}
+      />,
+    );
+
+    expect(resetLayout).toBeTypeOf("function");
+    act(() => resetLayout?.());
+    expect(mockSetPreviewLayout).toHaveBeenCalledWith({ preview: 65, terminal: 35 });
+  });
+
+  it("keeps terminal actions reachable in a wrapping toolbar", () => {
+    render(<PreviewView projectId={"proj_1" as Id<"projects">} />);
+
+    const toolbar = screen.getByTestId("terminal-toolbar");
+    expect(toolbar.className).toContain("flex-wrap");
+    expect(screen.getByRole("button", { name: "Interrupt foreground process" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Clear terminal" })).toBeDefined();
   });
 
   // Test 1 — Accessible clear control
@@ -358,7 +547,7 @@ describe("Issue #47 — Accessible Clear-Terminal Control", () => {
       expect(mockToastError).not.toHaveBeenCalled();
     });
 
-    it("rejected clipboard operation displays error toast without crashing", async () => {
+    it("rejected clipboard operation displays actionable error toast without crashing", async () => {
       mockPreviewUrl = "https://preview.nexus.dev/myapp";
       const writeTextMock = vi.fn().mockRejectedValue(new Error("Permission denied"));
       Object.defineProperty(navigator, "clipboard", {
@@ -375,11 +564,13 @@ describe("Issue #47 — Accessible Clear-Terminal Control", () => {
       });
 
       expect(writeTextMock).toHaveBeenCalledTimes(1);
-      expect(mockToastError).toHaveBeenCalledWith("Failed to copy preview URL");
+      expect(mockToastError).toHaveBeenCalledWith(
+        "Couldn't copy the preview URL. Check clipboard permissions or copy it manually."
+      );
       expect(mockToastSuccess).not.toHaveBeenCalled();
     });
 
-    it("missing clipboard support displays error feedback without crashing", async () => {
+    it("missing clipboard support displays actionable fallback feedback without crashing", async () => {
       mockPreviewUrl = "https://preview.nexus.dev/myapp";
       Object.defineProperty(navigator, "clipboard", {
         value: undefined,
@@ -394,8 +585,113 @@ describe("Issue #47 — Accessible Clear-Terminal Control", () => {
         fireEvent.click(copyBtn);
       });
 
-      expect(mockToastError).toHaveBeenCalledWith("Failed to copy preview URL");
+      expect(mockToastError).toHaveBeenCalledWith(
+        "Clipboard access is unavailable. Copy the preview URL manually."
+      );
       expect(mockToastSuccess).not.toHaveBeenCalled();
+    });
+
+    it("suppresses stale success notification if preview URL changes during in-flight clipboard write", async () => {
+      mockPreviewUrl = "https://preview-url-a.nexus.dev";
+      let resolveClipboardWrite!: () => void;
+      const writePromise = new Promise<void>((resolve) => {
+        resolveClipboardWrite = resolve;
+      });
+      const writeTextMock = vi.fn().mockReturnValue(writePromise);
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText: writeTextMock },
+        configurable: true,
+        writable: true,
+      });
+
+      const { rerender } = render(<PreviewView projectId={"proj_1" as Id<"projects">} />);
+      const copyBtn = screen.getByRole("button", { name: "Copy preview URL" });
+
+      // Start copying URL A
+      act(() => {
+        fireEvent.click(copyBtn);
+      });
+
+      expect(writeTextMock).toHaveBeenCalledWith("https://preview-url-a.nexus.dev");
+
+      // Change preview URL to URL B while write is pending
+      mockPreviewUrl = "https://preview-url-b.nexus.dev";
+      rerender(<PreviewView projectId={"proj_1" as Id<"projects">} />);
+
+      // Now resolve clipboard write for URL A
+      await act(async () => {
+        resolveClipboardWrite();
+      });
+
+      // Because URL A is no longer current, notification should be suppressed to avoid claiming URL B was copied
+      expect(mockToastSuccess).not.toHaveBeenCalled();
+      expect(mockToastError).not.toHaveBeenCalled();
+    });
+
+    it("suppresses stale failure notification if preview URL changes during in-flight clipboard failure", async () => {
+      mockPreviewUrl = "https://preview-url-a.nexus.dev";
+      let rejectClipboardWrite!: (err: Error) => void;
+      const writePromise = new Promise<void>((_, reject) => {
+        rejectClipboardWrite = reject;
+      });
+      const writeTextMock = vi.fn().mockReturnValue(writePromise);
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText: writeTextMock },
+        configurable: true,
+        writable: true,
+      });
+
+      const { rerender } = render(<PreviewView projectId={"proj_1" as Id<"projects">} />);
+      const copyBtn = screen.getByRole("button", { name: "Copy preview URL" });
+
+      // Start copying URL A
+      act(() => {
+        fireEvent.click(copyBtn);
+      });
+
+      // Change preview URL to URL B
+      mockPreviewUrl = "https://preview-url-b.nexus.dev";
+      rerender(<PreviewView projectId={"proj_1" as Id<"projects">} />);
+
+      // Reject clipboard write for URL A
+      await act(async () => {
+        rejectClipboardWrite(new Error("Permission denied"));
+      });
+
+      // Suppress stale error notification
+      expect(mockToastError).not.toHaveBeenCalled();
+    });
+
+    it("handles rapid URL changes and repeated copy attempts safely", async () => {
+      const writeTextMock = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText: writeTextMock },
+        configurable: true,
+        writable: true,
+      });
+
+      mockPreviewUrl = "https://preview-rapid-1.nexus.dev";
+      const { rerender } = render(<PreviewView projectId={"proj_1" as Id<"projects">} />);
+      let copyBtn = screen.getByRole("button", { name: "Copy preview URL" });
+
+      await act(async () => {
+        fireEvent.click(copyBtn);
+      });
+      expect(writeTextMock).toHaveBeenCalledWith("https://preview-rapid-1.nexus.dev");
+      expect(mockToastSuccess).toHaveBeenCalledWith("Preview URL copied to clipboard");
+
+      mockToastSuccess.mockClear();
+
+      // Change to URL 2
+      mockPreviewUrl = "https://preview-rapid-2.nexus.dev";
+      rerender(<PreviewView projectId={"proj_1" as Id<"projects">} />);
+      copyBtn = screen.getByRole("button", { name: "Copy preview URL" });
+
+      await act(async () => {
+        fireEvent.click(copyBtn);
+      });
+      expect(writeTextMock).toHaveBeenCalledWith("https://preview-rapid-2.nexus.dev");
+      expect(mockToastSuccess).toHaveBeenCalledWith("Preview URL copied to clipboard");
     });
 
     // Opening
