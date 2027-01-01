@@ -489,13 +489,13 @@ describe('SWoC27 PR validation and metadata synchronization', () => {
       getIssue: vi.fn()
         .mockResolvedValueOnce({
           ...validIssue,
-          labels: ['SWoC27', 'Medium', 'bug'],
+          labels: ['SWoC27', 'Medium', 'bug', 'claimed'],
           assignees: [{ login: 'alice' }, { login: 'bob' }],
         })
         .mockResolvedValueOnce({
           ...validIssue,
           number: 102,
-          labels: ['SWoC27', 'Medium', 'backend'],
+          labels: ['SWoC27', 'Medium', 'backend', 'claimed'],
           assignees: [{ login: 'bob' }, { login: 'charlie' }],
         }),
     });
@@ -511,9 +511,9 @@ describe('SWoC27 PR validation and metadata synchronization', () => {
       },
     });
 
-    expect(result.labelsAdded).toEqual(['SWoC27', 'Medium', 'bug', 'backend']);
+    expect(result.labelsAdded).toEqual(['SWoC27', 'Medium', 'bug', 'claimed', 'backend']);
     expect(result.assigneesAdded).toEqual(['alice', 'bob', 'charlie']);
-    expect(client.addLabels).toHaveBeenCalledWith(203, ['SWoC27', 'Medium', 'bug', 'backend']);
+    expect(client.addLabels).toHaveBeenCalledWith(203, ['SWoC27', 'Medium', 'bug', 'claimed', 'backend']);
     expect(client.addAssignees).toHaveBeenCalledWith(203, ['alice', 'bob', 'charlie']);
     expect(client.removeLabel).not.toHaveBeenCalled();
     expect(client.removeAssignees).not.toHaveBeenCalled();
