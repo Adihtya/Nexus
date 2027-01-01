@@ -24,8 +24,12 @@ const CLOSING_REFERENCE_REGEX =
 
 // Use a fresh matcher for each scan so a prior global-regexp operation cannot
 // carry a non-zero lastIndex into the next independent text parse.
-function closingReferenceMatches(text) {
-  return text.matchAll(new RegExp(CLOSING_REFERENCE_REGEX.source, CLOSING_REFERENCE_REGEX.flags));
+function* closingReferenceMatches(text) {
+  const matcher = new RegExp(CLOSING_REFERENCE_REGEX.source, CLOSING_REFERENCE_REGEX.flags);
+  let match;
+  while ((match = matcher.exec(text)) !== null) {
+    yield match;
+  }
 }
 
 export const ISSUE_INSTRUCTIONS_MARKER = 'Welcome to Nexus | SWoC 2027!';
